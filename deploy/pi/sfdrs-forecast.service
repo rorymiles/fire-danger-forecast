@@ -12,6 +12,6 @@ ExecStart=/bin/bash __CODE__/deploy/pi/run_daily.sh
 TimeoutStartSec=5h
 Nice=10
 # memory cap: if a run grows too big, only the forecast is stopped (and reported); the Pi itself stays reachable
-MemoryHigh=70%
-MemoryMax=80%
-MemorySwapMax=2G
+MemoryHigh=75%
+MemoryMax=85%
+MemorySwapMax=512M

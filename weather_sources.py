@@ -217,7 +217,14 @@ def _last_day_wanted(per: pd.Period, end: date, today: date | None = None) -> in
     return min(month_end, end).day
 
 
-def fetch_era5(start: date, end: date, verbose=True) -> xr.Dataset | None:
+def _open_month(path, lazy):
+    """A cached month: opened lazily (data stays on disk until it is copied) in low-memory mode, else loaded."""
+    if lazy and getattr(C, "LOW_MEMORY", False):
+        return xr.open_dataset(path, cache=False)
+    return _load_nc(path)
+
+
+def fetch_era5(start: date, end: date, as_parts=False, verbose=True) -> xr.Dataset | None:
     """
     Hourly history for [start, end] (inclusive). Cached as one file per month
     and grid:  cache/era5/<res>/<era5land|era5>_YYYY_MM_dDD.nc
@@ -245,7 +252,7 @@ def fetch_era5(start: date, end: date, verbose=True) -> xr.Dataset | None:
             if cached:
                 if verbose:
                     print(f"  History {y}-{m:02d}: cached {cached[-1].name}")
-                parts.append(_load_nc(cached[-1]))
+                parts.append(_open_month(cached[-1], as_parts))
             continue
 
         if client is None:
@@ -254,7 +261,7 @@ def fetch_era5(start: date, end: date, verbose=True) -> xr.Dataset | None:
                 print("  ⚠ No CDS key found - see README. History download skipped.")
                 cds_dead = True
                 if cached:
-                    parts.append(_load_nc(cached[-1]))
+                    parts.append(_open_month(cached[-1], as_parts))
                 continue
             try:
                 import cdsapi
@@ -264,7 +271,7 @@ def fetch_era5(start: date, end: date, verbose=True) -> xr.Dataset | None:
                 print(f"  ⚠ cdsapi unavailable ({e}). History download skipped.")
                 cds_dead = True
                 if cached:
-                    parts.append(_load_nc(cached[-1]))
+                    parts.append(_open_month(cached[-1], as_parts))
                 continue
 
         got = None
@@ -305,7 +312,7 @@ def fetch_era5(start: date, end: date, verbose=True) -> xr.Dataset | None:
 
         if got is None:
             if cached:
-                parts.append(_load_nc(cached[-1]))
+                parts.append(_open_month(cached[-1], as_parts))
             continue
         last, dataset, ds = got
         out = cache_dir / f"{_short(dataset)}_{y}_{m:02d}_d{last:02d}.nc"
@@ -317,9 +324,14 @@ def fetch_era5(start: date, end: date, verbose=True) -> xr.Dataset | None:
 
     if not parts:
         return None
-    ds = xr.concat(parts, dim="time").sortby("time")
-    ds = ds.sel(time=~ds.get_index("time").duplicated())
-    return ds.sel(time=slice(pd.Timestamp(start), pd.Timestamp(end) + pd.Timedelta(hours=23)))
+    lo, hi = pd.Timestamp(start), pd.Timestamp(end) + pd.Timedelta(hours=23)
+    parts = [p[[v for v in VARS if v in p]].sel(time=slice(lo, hi)) for p in parts]
+    parts = [p for p in parts if p.sizes.get("time", 0)]
+    if not parts:
+        return None
+    if as_parts:
+        return parts                     # build_series joins these with the gap and forecast days in one go
+    return _join(parts)
 
 
 # ===========================================================================
@@ -512,6 +524,46 @@ def latest_available_run(today: date, max_step: int) -> tuple[date, xr.Dataset] 
 # ===========================================================================
 # Assemble one continuous series: history -> gap runs -> forecast run
 # ===========================================================================
+def _join(parts):
+    """Join datasets along time. Normal mode: concat. Low-memory mode: ONE output array per variable is allocated and
+    each part (which may still be lazy, i.e. on disk) is copied into it and released, so the peak is the result plus one
+    month, not two full copies. Times already covered by an earlier part are skipped (same as keeping the first)."""
+    if not getattr(C, "LOW_MEMORY", False):
+        ds = xr.concat(parts, dim="time") if len(parts) > 1 else parts[0]
+        t = ds.get_index("time")
+        if not t.is_monotonic_increasing:
+            ds = ds.sortby("time")
+            t = ds.get_index("time")
+        return ds.sel(time=~t.duplicated()) if t.has_duplicates else ds
+    keep, times, last = [], [], None
+    for p in parts:                                   # decide which times of each part are used (reads coordinates only)
+        t = p.get_index("time")
+        sel = t > last if last is not None else np.ones(len(t), bool)
+        keep.append(np.asarray(sel))
+        if sel.any():
+            times.append(t[sel])
+            last = t[sel].max() if last is None else max(last, t[sel].max())
+    times = times[0].append(times[1:]) if len(times) > 1 else times[0]
+    ref = parts[0]
+    lat, lon = ref["latitude"].values, ref["longitude"].values
+    out = {v: np.empty((len(times), len(lat), len(lon)), dtype=np.float32) for v in VARS}
+    off = 0
+    while parts:
+        p, sel = parts.pop(0), keep.pop(0)
+        n = int(sel.sum())
+        if n:
+            for v in VARS:
+                a = p[v].transpose("time", "latitude", "longitude")
+                out[v][off:off + n] = np.asarray(a.values, dtype=np.float32)[sel]
+            off += n
+        if hasattr(p, "close"):
+            p.close()
+        del p
+    ds = xr.Dataset({v: (("time", "latitude", "longitude"), out[v]) for v in VARS},
+                    coords={"time": times, "latitude": lat, "longitude": lon})
+    return ds.sortby("time") if not times.is_monotonic_increasing else ds
+
+
 def build_series(run_date: date, fc: xr.Dataset, history_days=None):
     """
     Returns (series, provenance) where provenance is a per-date Series saying
@@ -523,13 +575,19 @@ def build_series(run_date: date, fc: xr.Dataset, history_days=None):
     era5_end = run_date - timedelta(days=C.ERA5_LAG_DAYS)
 
     print("\n[History: ERA5-Land / ERA5 from CDS]")
-    era5 = fetch_era5(hist_start - timedelta(days=1), era5_end)
+    low = getattr(C, "LOW_MEMORY", False)
+    era5 = fetch_era5(hist_start - timedelta(days=1), era5_end, as_parts=low)
 
     pieces, prov = [], {}
     last_time = pd.Timestamp(hist_start) - pd.Timedelta(days=1)
-    if era5 is not None and era5.sizes.get("time", 0):
+    if low and era5:                                   # list of (lazy) months
+        pieces.extend(era5)
+        last_time = max(pd.Timestamp(p.time.values[-1]) for p in era5)
+        era5 = None
+    elif era5 is not None and era5.sizes.get("time", 0):
         pieces.append(era5)
         last_time = pd.Timestamp(era5.time.values[-1])
+    if pieces:
         for d in pd.date_range(hist_start, last_time.normalize()):
             prov[d.date()] = "ERA5"
 
@@ -552,5 +610,6 @@ def build_series(run_date: date, fc: xr.Dataset, history_days=None):
     for dd in pd.date_range(run_date, run_date + timedelta(days=C.FORECAST_DAYS - 1)):
         prov[dd.date()] = "IFS forecast"
 
-    series = xr.concat([p[VARS] for p in pieces], dim="time").sortby("time")
+    series = _join([p[VARS] for p in pieces])
+    del pieces
     return series, pd.Series(prov).sort_index()

@@ -53,5 +53,11 @@ def load_nc(path) -> xr.Dataset:
     """Load a cache file into memory; float32 variables are returned as float64."""
     with xr.open_dataset(path) as ds:
         ds = ds.load()
+    try:
+        import config as _C
+        if getattr(_C, "LOW_MEMORY", False):
+            return ds                       # low-memory mode: keep float32 (half the memory)
+    except ImportError:
+        pass
     f32 = {v: "float64" for v, da in ds.data_vars.items() if da.dtype == np.float32}
     return ds.astype(f32) if f32 else ds

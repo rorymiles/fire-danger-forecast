@@ -121,10 +121,10 @@ ls ~/sfdrs-data/outputs/                             # results
 ```
 
 ## Low-memory mode and memory cap (branch `low-memory`)
-- `LOW_MEMORY = True` in `config.py`: the weather series is kept in float32 and turned into daily values a month at a time
+- `LOW_MEMORY = True` in `config.py`: the history months are opened from disk and copied one at a time into a single float32 array (loading peak about 0.9 GB instead of 2.8 GB for a March–November history); the weather series is kept in float32 and turned into daily values a month at a time
   (identical results), and the 2 km UKV step interpolates the history to 2 km as daily values instead of hourly (about
   12-24x less memory per band; 2 km FFMC moves by at most ~0.1, GSI by ~0.02 in tests). Forecast days are unchanged.
-- The systemd service caps memory (`MemoryHigh=70%`, `MemoryMax=80%`, `MemorySwapMax=2G`); a run started by hand gets the
+- The systemd service caps memory (`MemoryHigh=75%`, `MemoryMax=85%`, `MemorySwapMax=512M` (little swap: an SD card that swaps hard freezes the Pi)); a run started by hand gets the
   same cap through `systemd-run --user --scope` where available. A run that hits the cap is stopped (exit 137), reported
   by e-mail and not retried, so the Pi stays reachable instead of freezing.
 - To try the branch on the Pi: set `SFDRS_BRANCH=low-memory` in `~/.config/sfdrs/sfdrs.env`, then

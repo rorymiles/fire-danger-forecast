@@ -59,7 +59,7 @@ TO=(timeout 4h)
 [[ -t 0 ]] && TO=(timeout --foreground 4h)          # started by hand: let Ctrl+C reach the forecast
 CAP=()                                               # started by hand: the same memory cap as the timer gets, if possible
 if [[ -t 0 ]] && command -v systemd-run >/dev/null && systemd-run --user --scope --quiet true 2>/dev/null; then
-  CAP=(systemd-run --user --scope --quiet -p MemoryHigh=70% -p MemoryMax=80% -p MemorySwapMax=2G)
+  CAP=(systemd-run --user --scope --quiet -p MemoryHigh=75% -p MemoryMax=85% -p MemorySwapMax=512M)
 fi
 run() { (cd "$CODE" && nice -n 10 "${CAP[@]}" "${TO[@]}" "$PY" -u run_forecast.py "${ARGS[@]}"); }
 run; rc=$?
