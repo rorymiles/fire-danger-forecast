@@ -68,8 +68,8 @@ Then edit the two settings files it created (they are not in git):
 Check, send a test e-mail, then do a first run and watch it:
 ```
 ~/sfdrs/.venv/bin/python ~/sfdrs/deploy/check_install.py --email
-sudo systemctl start fire-danger-forecast.service
-journalctl -u fire-danger-forecast -f            # or: tail -f ~/sfdrs-data/logs/forecast_$(date -u +%F).log
+sudo systemctl start sfdrs-forecast.service
+journalctl -u sfdrs-forecast -f            # or: tail -f ~/sfdrs-data/logs/forecast_$(date -u +%F).log
 ```
 
 ## E-mail
@@ -83,10 +83,10 @@ journalctl -u fire-danger-forecast -f            # or: tail -f ~/sfdrs-data/logs
 - A failed run, a stall of 2 hours, or a rollback (below) also sends an e-mail.
 
 ## Schedule
-`fire-danger-forecast.timer` runs at **10:45 UTC**: by then today's ECMWF 00 UTC run (0.1°) and the Met Office UKV 03 UTC run are
+`sfdrs-forecast.timer` runs at **10:45 UTC**: by then today's ECMWF 00 UTC run (0.1°) and the Met Office UKV 03 UTC run are
 normally published. If ECMWF is late, the run stops quietly and the **14:15 UTC** attempt tries again; that one uses the
 newest run there is. A day that already worked is not run twice. If the Pi was off, it runs when it comes back on.
-Change the times in `deploy/pi/fire-danger-forecast.timer` (push it, then on the Pi:
+Change the times in `deploy/pi/sfdrs-forecast.timer` (push it, then on the Pi:
 `sudo bash ~/sfdrs/deploy/pi/install.sh` again to reinstall the timer).
 
 ## Automatic updates and rollback
@@ -114,7 +114,7 @@ See what would go: `~/sfdrs/.venv/bin/python ~/sfdrs/retention.py` (dry run). Th
 
 ## Day-to-day commands on the Pi
 ```
-systemctl list-timers fire-danger-forecast.timer          # when it runs next
+systemctl list-timers sfdrs-forecast.timer          # when it runs next
 bash ~/sfdrs/deploy/pi/run_daily.sh --force          # run now (even if today is done)
 ls ~/sfdrs-data/outputs/                             # results
 ~/sfdrs/.venv/bin/python ~/sfdrs/notify.py --test-report 2026-11-29   # re-send a day's e-mail
