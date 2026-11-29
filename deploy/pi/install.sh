@@ -4,7 +4,7 @@
 #   bash install.sh <git URL of the code> [path to seed_pack_*.tar.gz]
 #
 # Example (private GitHub repo over SSH, see deploy/README.md for the deploy key):
-#   bash install.sh git@github.com:<you>/sfdrs-forecast.git ~/seed_pack_20261129.tar.gz
+#   bash install.sh git@github.com:<you>/fire-danger-forecast.git ~/seed_pack_20261129.tar.gz
 #
 # What it does (safe to run again):
 #   1. installs the few system packages needed (git, Python venv, fonts) and a bigger swap file
@@ -32,7 +32,7 @@ fi
 
 echo "== 1. system packages"
 sudo apt-get update -qq
-sudo apt-get install -y -qq git python3-venv python3-dev ca-certificates
+sudo apt-get install -y -qq git python3-venv python3-dev fonts-liberation2 ca-certificates
 mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 echo "   memory: ${mem_mb} MB"
 if [[ -f /etc/dphys-swapfile ]]; then        # Raspberry Pi OS swap: 4 GB, so a heavy day cannot crash the run
@@ -78,12 +78,7 @@ CARTOPY_DATA_DIR=$DATA/cartopy
 CDS_API_KEY=
 # SMTP password for the report e-mail (for Gmail: an app password, not your normal password)
 SFDRS_SMTP_PASSWORD=
-# Optional: an ssh key for a private repo (see deploy/README.md)
-# GIT_SSH_COMMAND="ssh -i $HOME/.ssh/sfdrs_deploy -o IdentitiesOnly=yes"
 EOF
-  if [[ -f "$HOME/.ssh/sfdrs_deploy" ]]; then
-    echo "GIT_SSH_COMMAND=\"ssh -i $HOME/.ssh/sfdrs_deploy -o IdentitiesOnly=yes\"" >> "$CONF/sfdrs.env"
-  fi
   chmod 600 "$CONF/sfdrs.env"
   echo "   wrote $CONF/sfdrs.env  -> EDIT IT: CDS_API_KEY and SFDRS_SMTP_PASSWORD"
 fi

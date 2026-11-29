@@ -27,9 +27,9 @@ git add .
 git commit -m "SFDRS forecast v0.1.0"
 ```
 `.gitignore` keeps out caches, outputs, `cds_key.txt`, `notify_config.json` and `config_local.py`, so no data or passwords
-reach GitHub. Then on github.com create a **private** repository (e.g. `sfdrs-forecast`, no README), and:
+reach GitHub. Then on github.com create a **private** repository (e.g. `fire-danger-forecast`, no README), and:
 ```
-git remote add origin git@github.com:<you>/sfdrs-forecast.git
+git remote add origin git@github.com:<you>/fire-danger-forecast.git
 git push -u origin main
 ```
 OneDrive and git: this works, but OneDrive sometimes syncs `.git` files half-way. Commit and push from one Mac only. If it
@@ -53,21 +53,23 @@ starts, nothing needs doing: it fetches what is missing by itself. Make a new se
 ## 3. Install on the Pi (once)
 Give the Pi read access to the private repo with a deploy key:
 ```
-ssh-keygen -t ed25519 -f ~/.ssh/sfdrs_deploy -N ""
-cat ~/.ssh/sfdrs_deploy.pub        # GitHub: repo > Settings > Deploy keys > Add (read-only)
-export GIT_SSH_COMMAND="ssh -i ~/.ssh/sfdrs_deploy -o IdentitiesOnly=yes"
-git clone git@github.com:<you>/sfdrs-forecast.git ~/sfdrs
-bash ~/sfdrs/deploy/pi/install.sh git@github.com:<you>/sfdrs-forecast.git ~/seed_pack_<date>.tar.gz
+ssh-keygen -t ed25519 -f ~/.ssh/sfdrs_deploy -N "" -C "sfdrs pi"
+cat ~/.ssh/sfdrs_deploy.pub        # GitHub: the REPOSITORY's Settings > Deploy keys > Add (leave write access off)
+printf 'Host github.com\n  IdentityFile ~/.ssh/sfdrs_deploy\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+chmod 600 ~/.ssh/config
+ssh -T git@github.com              # expect: "Hi <you>/fire-danger-forecast! You've successfully authenticated"
+git clone git@github.com:<you>/fire-danger-forecast.git ~/sfdrs
+bash ~/sfdrs/deploy/pi/install.sh git@github.com:<you>/fire-danger-forecast.git ~/seed_pack_<date>.tar.gz
 ```
 Then edit the two settings files it created (they are not in git):
-- `~/.config/sfdrs/sfdrs.env`: `CDS_API_KEY` and `SFDRS_SMTP_PASSWORD` (the deploy key line is added for you).
+- `~/.config/sfdrs/sfdrs.env`: `CDS_API_KEY` and `SFDRS_SMTP_PASSWORD`. (The deploy key is picked up from `~/.ssh/config`, also by the daily timer.)
 - `~/.config/sfdrs/notify_config.json`: SMTP server, sender, recipients (comma-separated).
 
 Check, send a test e-mail, then do a first run and watch it:
 ```
 ~/sfdrs/.venv/bin/python ~/sfdrs/deploy/check_install.py --email
-sudo systemctl start sfdrs-forecast.service
-journalctl -u sfdrs-forecast -f            # or: tail -f ~/sfdrs-data/logs/forecast_$(date -u +%F).log
+sudo systemctl start fire-danger-forecast.service
+journalctl -u fire-danger-forecast -f            # or: tail -f ~/sfdrs-data/logs/forecast_$(date -u +%F).log
 ```
 
 ## E-mail
@@ -81,10 +83,10 @@ journalctl -u sfdrs-forecast -f            # or: tail -f ~/sfdrs-data/logs/forec
 - A failed run, a stall of 2 hours, or a rollback (below) also sends an e-mail.
 
 ## Schedule
-`sfdrs-forecast.timer` runs at **10:45 UTC**: by then today's ECMWF 00 UTC run (0.1°) and the Met Office UKV 03 UTC run are
+`fire-danger-forecast.timer` runs at **10:45 UTC**: by then today's ECMWF 00 UTC run (0.1°) and the Met Office UKV 03 UTC run are
 normally published. If ECMWF is late, the run stops quietly and the **14:15 UTC** attempt tries again; that one uses the
 newest run there is. A day that already worked is not run twice. If the Pi was off, it runs when it comes back on.
-Change the times in `deploy/pi/sfdrs-forecast.timer` (push it, then on the Pi:
+Change the times in `deploy/pi/fire-danger-forecast.timer` (push it, then on the Pi:
 `sudo bash ~/sfdrs/deploy/pi/install.sh` again to reinstall the timer).
 
 ## Automatic updates and rollback
@@ -112,7 +114,7 @@ See what would go: `~/sfdrs/.venv/bin/python ~/sfdrs/retention.py` (dry run). Th
 
 ## Day-to-day commands on the Pi
 ```
-systemctl list-timers sfdrs-forecast.timer          # when it runs next
+systemctl list-timers fire-danger-forecast.timer          # when it runs next
 bash ~/sfdrs/deploy/pi/run_daily.sh --force          # run now (even if today is done)
 ls ~/sfdrs-data/outputs/                             # results
 ~/sfdrs/.venv/bin/python ~/sfdrs/notify.py --test-report 2026-11-29   # re-send a day's e-mail
