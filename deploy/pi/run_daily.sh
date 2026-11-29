@@ -55,7 +55,9 @@ fi
 # ---- 3. forecast
 ARGS=()
 if [[ "$(date -u +%H)" -lt 14 ]]; then ARGS+=(--wait-for-today); fi
-run() { (cd "$CODE" && nice -n 10 timeout 4h "$PY" -u run_forecast.py "${ARGS[@]}"); }
+TO=(timeout 4h)
+[[ -t 0 ]] && TO=(timeout --foreground 4h)          # started by hand: let Ctrl+C reach the forecast
+run() { (cd "$CODE" && nice -n 10 "${TO[@]}" "$PY" -u run_forecast.py "${ARGS[@]}"); }
 run; rc=$?
 
 # ---- 4. roll back a bad update
