@@ -1,0 +1,13 @@
+[Unit]
+Description=Scotland fire danger forecast (daily run, with code update from git)
+Wants=network-online.target
+After=network-online.target time-sync.target
+
+[Service]
+Type=oneshot
+User=__USER__
+EnvironmentFile=__CONF__/sfdrs.env
+ExecStart=/bin/bash __CODE__/deploy/pi/run_daily.sh
+# a stuck download must not block tomorrow's run
+TimeoutStartSec=5h
+Nice=10

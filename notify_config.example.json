@@ -1,0 +1,20 @@
+{
+  "label": "SFDRS forecast",
+  "stall_minutes": 120,
+  "progress_every_hours": 3,
+  "imessage": {
+    "enabled": false,
+    "to": "+44XXXXXXXXXX"
+  },
+  "email": {
+    "enabled": false,
+    "host": "smtp.gmail.com",
+    "port": 587,
+    "ssl": false,
+    "username": "you@example.com",
+    "from": "you@example.com",
+    "to": "you@example.com",
+    "password_env": "SFDRS_SMTP_PASSWORD",
+    "keychain_service": "sfdrs-smtp"
+  }
+}

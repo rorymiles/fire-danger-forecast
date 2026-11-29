@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Scotland fire danger forecast every day
+
+[Timer]
+# 10:45 UTC: today's ECMWF 00 UTC run (0.1 degree) and the Met Office UKV 03 UTC run are normally published by then.
+# 14:15 UTC: second attempt; does nothing if the morning run worked, otherwise uses the newest run there is.
+OnCalendar=*-*-* 10:45:00 UTC
+OnCalendar=*-*-* 14:15:00 UTC
+# if the Pi was off at that time, run as soon as it is back on
+Persistent=true
+
+[Install]
+WantedBy=timers.target

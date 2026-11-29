@@ -1,0 +1,16 @@
+# data and outputs never go in git (they live in SFDRS_DATA_DIR on the Pi, or here on the Mac)
+cache/
+outputs/
+_to_delete/
+_old_*/
+.venv/
+__pycache__/
+*.pyc
+seed_pack_*.tar.gz
+notify_log.txt
+.DS_Store
+# secrets and machine-specific settings
+cds_key.txt
+notify_config.json
+config_local.py
+*.env

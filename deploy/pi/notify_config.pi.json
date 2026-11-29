@@ -1,0 +1,17 @@
+{
+  "label": "SFDRS forecast (Pi)",
+  "notify_start": false,
+  "stall_minutes": 120,
+  "progress_every_hours": 0,
+  "imessage": {"enabled": false, "to": ""},
+  "email": {
+    "enabled": true,
+    "host": "smtp.gmail.com",
+    "port": 587,
+    "ssl": false,
+    "username": "you@gmail.com",
+    "from": "you@gmail.com",
+    "to": "you@example.ac.uk",
+    "password_env": "SFDRS_SMTP_PASSWORD"
+  }
+}
