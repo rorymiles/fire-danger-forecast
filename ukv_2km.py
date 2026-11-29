@@ -16,6 +16,7 @@ import pandas as pd
 import xarray as xr
 
 import config as C
+import indices
 import maps
 import ncio
 import weather_sources as W
@@ -94,6 +95,26 @@ def _band_series(series, ds, rows, lats, lons, cut):
     return xr.concat([hist[W.VARS], head[W.VARS], ukv], dim="time").sortby("time"), diff
 
 
+def _band_daily(series_short, daily_hist, ds, rows, lats, lons, cut):
+    """Low-memory version of _band_series: DAILY inputs for one band.
+    History days (before the issue day) come from the coarse daily inputs interpolated to 2 km; the issue day and the
+    forecast days are built from hourly values (the last 2 coarse days interpolated, the IFS head, then UKV), exactly
+    as in the full method."""
+    la = np.sort(lats[rows])
+    sub = daily_hist.sel(latitude=slice(la.max() + MARGIN, la.min() - MARGIN)).sortby("latitude")
+    hist = sub.interp(latitude=la, longitude=np.sort(lons), method="linear",
+                      kwargs={"fill_value": "extrapolate"}).sortby("latitude", ascending=False)
+    s_b, diff = _band_series(series_short, ds, rows, lats, lons, cut)
+    fc = indices.daily_inputs(s_b)
+    fc = fc.sel(date=fc.date >= cut)
+    hist = hist.sel(date=hist.date < cut)
+    for v in fc.data_vars:                                   # same variables, same order of dimensions
+        if v not in hist:
+            hist[v] = fc[v].isel(date=0, drop=True).expand_dims(date=hist.date) * np.nan
+    hist = hist[list(fc.data_vars)].transpose(*[d for d in fc["t_noon"].dims])
+    return xr.concat([hist, fc], dim="date"), diff
+
+
 def _effis_fine(dates, lats, lons, run_date):
     out = ({}, {}, {}, {})
     if not C.EFFIS_ENABLED:
@@ -139,8 +160,13 @@ _CTX = {}      # what the band workers need; set before they start (they inherit
 def _band_job(b):
     """One latitude band: weather series -> FFMC, ISI, DMC, DC, GSI. Returns plain arrays so it can cross a process boundary."""
     c = _CTX
-    s_b, diff = _band_series(c["series"], c["ds"], c["bands"][b], c["lats"], c["lons"], c["cut"])
-    daily, ffmc, g, isi = c["rf"].compute(s_b)
+    if c.get("daily_hist") is not None:                      # low-memory mode: history as daily values
+        d_b, diff = _band_daily(c["series"], c["daily_hist"], c["ds"], c["bands"][b], c["lats"], c["lons"], c["cut"])
+        daily, ffmc, g, isi = c["rf"].compute_daily(d_b)
+        s_b = d_b
+    else:
+        s_b, diff = _band_series(c["series"], c["ds"], c["bands"][b], c["lats"], c["lons"], c["cut"])
+        daily, ffmc, g, isi = c["rf"].compute(s_b)
     k = c["keep"]
     out = tuple(x.load() for x in (ffmc.sel(date=k), isi.sel(date=k), g["GSI"].sel(date=k), daily["DMC"].sel(date=k), daily["DC"].sel(date=k), g["iGSI"].sel(date=k))) + (diff,)
     del s_b, daily, ffmc, isi, g
@@ -261,7 +287,14 @@ def _compute(series, run_date, out, rf, cut):
     lats, lons = W.target_grid()
     bands = np.array_split(np.arange(len(lats)), min(int(getattr(C, "UKV_BANDS", NBANDS)), max(1, len(lats) // 20)))
     keep = slice(cut - pd.Timedelta(days=HIST_KEEP), None)
-    _CTX.update(series=series, ds=ds, lats=lats, lons=lons, cut=cut, rf=rf, keep=keep, bands=bands)
+    daily_hist = None
+    if getattr(C, "LOW_MEMORY", False):
+        print("    low-memory mode: history as daily values, a month at a time")
+        hist_series = series.sel(time=series.time <= cut + pd.Timedelta(hours=12))
+        daily_hist = indices.daily_inputs_chunked(hist_series)
+        daily_hist = daily_hist.sel(date=daily_hist.date < cut)
+        series = series.sel(time=series.time > cut - pd.Timedelta(days=2))     # only the last 2 days stay hourly
+    _CTX.update(series=series, ds=ds, lats=lats, lons=lons, cut=cut, rf=rf, keep=keep, bands=bands, daily_hist=daily_hist)
     res = _run_bands(len(bands), _n_workers(len(bands)))
     F, I, G, M, Dc, IG, diffs = ([r[i] for r in res] for i in range(7))
     d = float(np.mean(diffs))

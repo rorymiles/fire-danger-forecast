@@ -64,6 +64,27 @@ def daily_inputs(series: xr.Dataset) -> xr.Dataset:
     return ds.sel(date=slice(first_full, None))
 
 
+def daily_inputs_chunked(series: xr.Dataset, days: int = 31) -> xr.Dataset:
+    """Same result as daily_inputs(series), worked out a month at a time so the temporary copies stay small
+    (the low-memory mode for small machines such as a 2 GB Raspberry Pi). Each window reads 2 days before and 1 day
+    after its own dates, so the noon-to-noon and day-ending sums are complete."""
+    t = series.get_index("time")
+    if len(t) == 0:
+        return daily_inputs(series)
+    first_full = pd.Timestamp(t[0]).ceil("D") if pd.Timestamp(t[0]).hour else pd.Timestamp(t[0])
+    last_day = pd.Timestamp(t[-1]).floor("D")
+    parts, start = [], first_full
+    while start <= last_day:
+        end = start + pd.Timedelta(days=days)
+        sub = series.sel(time=slice(start - pd.Timedelta(days=2), end + pd.Timedelta(days=1)))
+        d = daily_inputs(sub)
+        d = d.sel(date=(d.date >= start) & (d.date < end))
+        if d.sizes.get("date", 0):
+            parts.append(d.load())
+        start = end
+    return xr.concat(parts, dim="date")
+
+
 def sat_vp_pa(t_c):
     """Saturation vapour pressure, Pa (same form as lfmc_analysis_scotland.py)."""
     return 610.78 * np.exp((17.2694 * t_c) / (t_c + 238.3))

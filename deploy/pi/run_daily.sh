@@ -57,11 +57,18 @@ ARGS=()
 if [[ "$(date -u +%H)" -lt 14 ]]; then ARGS+=(--wait-for-today); fi
 TO=(timeout 4h)
 [[ -t 0 ]] && TO=(timeout --foreground 4h)          # started by hand: let Ctrl+C reach the forecast
-run() { (cd "$CODE" && nice -n 10 "${TO[@]}" "$PY" -u run_forecast.py "${ARGS[@]}"); }
+CAP=()                                               # started by hand: the same memory cap as the timer gets, if possible
+if [[ -t 0 ]] && command -v systemd-run >/dev/null && systemd-run --user --scope --quiet true 2>/dev/null; then
+  CAP=(systemd-run --user --scope --quiet -p MemoryHigh=70% -p MemoryMax=80% -p MemorySwapMax=2G)
+fi
+run() { (cd "$CODE" && nice -n 10 "${CAP[@]}" "${TO[@]}" "$PY" -u run_forecast.py "${ARGS[@]}"); }
 run; rc=$?
 
 # ---- 4. roll back a bad update
-if [[ $rc -ne 0 && $rc -ne 75 && -f "$STATE/last_good_commit" ]]; then
+if [[ $rc -eq 137 ]]; then
+  echo "✗ the forecast used too much memory and was stopped (the Pi stayed up). Not retrying."
+  (cd "$CODE" && "$PY" -c "import notify; notify.send('Forecast stopped: out of memory', 'The run hit the memory cap. Check LOW_MEMORY / UKV_BANDS, or use a Pi with more memory.')") || true
+elif [[ $rc -ne 0 && $rc -ne 75 && -f "$STATE/last_good_commit" ]]; then
   GOOD="$(cat "$STATE/last_good_commit")"
   if [[ "$GOOD" != "$NEW" ]]; then
     echo "⚠ forecast failed (exit $rc) with ${NEW:0:8}; rolling back to the last good commit ${GOOD:0:8} and trying again"

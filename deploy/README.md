@@ -120,6 +120,18 @@ ls ~/sfdrs-data/outputs/                             # results
 ~/sfdrs/.venv/bin/python ~/sfdrs/notify.py --test-report 2026-11-29   # re-send a day's e-mail
 ```
 
+## Low-memory mode and memory cap (branch `low-memory`)
+- `LOW_MEMORY = True` in `config.py`: the weather series is kept in float32 and turned into daily values a month at a time
+  (identical results), and the 2 km UKV step interpolates the history to 2 km as daily values instead of hourly (about
+  12-24x less memory per band; 2 km FFMC moves by at most ~0.1, GSI by ~0.02 in tests). Forecast days are unchanged.
+- The systemd service caps memory (`MemoryHigh=70%`, `MemoryMax=80%`, `MemorySwapMax=2G`); a run started by hand gets the
+  same cap through `systemd-run --user --scope` where available. A run that hits the cap is stopped (exit 137), reported
+  by e-mail and not retried, so the Pi stays reachable instead of freezing.
+- To try the branch on the Pi: set `SFDRS_BRANCH=low-memory` in `~/.config/sfdrs/sfdrs.env`, then
+  `bash ~/sfdrs/deploy/pi/run_daily.sh --force`. To install the memory cap on the timer:
+  `sudo cp ~/sfdrs/deploy/pi/sfdrs-forecast.service /etc/systemd/system/` and fix its `__USER__`, `__CODE__`, `__CONF__`
+  placeholders, or simply re-run `install.sh` (safe to repeat). Set `SFDRS_BRANCH=main` again to go back.
+
 ## Known limits of v0.1 (check on the first Pi runs)
 - **Not yet run on a Pi.** The packages are confirmed to have ready-built 64-bit ARM wheels, and the scripts were tested
   on a PC. Expect the first run to take 30-60 minutes (the 2 km calculation). The Pi profile uses 1 process and 64

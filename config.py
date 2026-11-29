@@ -267,6 +267,15 @@ if PROFILE == "pi":
     REPORT_EMAIL = True
     VPD_REFERENCE_DIR = DATA_DIR / "climate_era5land_daily"     # not needed: the percentile file comes in the seed pack
 
+# ---------------------------------------------------------------------------
+# Low-memory mode (for small machines, e.g. a 2 GB Raspberry Pi; harmless elsewhere):
+#  - the weather series is held in float32, and turned into daily values a month at a time;
+#  - for the 2 km UKV step the HISTORY is interpolated to 2 km as daily values (about 24x less memory than hourly).
+#    Forecast days are unchanged. Daily max/min temperature of the history days can differ by a few hundredths of a
+#    degree from interpolating hourly values first, so the 2 km FFMC/GSI history moves by a tiny amount.
+# ---------------------------------------------------------------------------
+LOW_MEMORY = True
+
 # Machine-specific overrides that are not in git (e.g. a different e-mail setting): config_local.py next to this file
 try:
     from config_local import *  # noqa: F401,F403

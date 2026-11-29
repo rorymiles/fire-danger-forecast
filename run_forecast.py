@@ -59,7 +59,13 @@ def _step(w):
 
 
 def compute(series: xr.Dataset):
-    daily = indices.daily_inputs(series)
+    if getattr(C, "LOW_MEMORY", False):
+        return compute_daily(indices.daily_inputs_chunked(series))
+    return compute_daily(indices.daily_inputs(series))
+
+
+def compute_daily(daily: xr.Dataset):
+    """The indices from daily inputs (tmin, tmax, td_mean, prcp, noon values, noon-to-noon rain)."""
     ffmc = indices.ffmc_series(daily)
     g = indices.gsi(daily)
     isi = indices.isi(ffmc, daily["ws_noon"]).rename("ISI")
@@ -453,6 +459,8 @@ def main(argv=None):
 
     PROGRESS.show("History: ERA5-Land and gap-fill days")
     series, provenance = W.build_series(run_date, fc)
+    if getattr(C, "LOW_MEMORY", False):        # half the memory; the indices are computed in float64 anyway
+        series = series.astype("float32")
     missing = [d for d in pd.date_range(run_date - timedelta(days=C.history_days(run_date)), run_date)
                if d.date() not in provenance.index]
     if missing:
