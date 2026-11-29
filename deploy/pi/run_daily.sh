@@ -26,7 +26,9 @@ TODAY="$(date -u +%F)"
 LOG="$DATA/logs/forecast_$TODAY.log"
 STATE="$DATA/state"
 mkdir -p "$DATA/logs" "$STATE"
-exec >>"$LOG" 2>&1
+if [[ -t 1 ]]; then exec > >(tee -a "$LOG") 2>&1     # started by hand: show it on screen AND keep the log
+else exec >>"$LOG" 2>&1; fi                          # started by the timer: log only
+echo "log: $LOG"
 echo; echo "===== $(date -u '+%F %T') UTC  run_daily.sh $*"
 
 if [[ "${1:-}" != "--force" && -f "$STATE/done_$TODAY" ]]; then
@@ -77,4 +79,5 @@ case $rc in
   75) echo "today's ECMWF run is not published yet - the 14:15 UTC attempt will try again" ;;
   *)  echo "✗ forecast failed (exit $rc) - a failure message was e-mailed by the forecast itself" ;;
 esac
+[[ -t 2 ]] || sleep 0.5                              # let the on-screen copy finish writing
 exit $(( rc == 75 ? 0 : rc ))
