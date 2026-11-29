@@ -49,16 +49,19 @@ else
   git -C "$CODE" fetch --quiet origin "$BRANCH" && git -C "$CODE" reset --quiet --hard "origin/$BRANCH"
 fi
 python3 -m venv "$CODE/.venv"
-"$CODE/.venv/bin/pip" install --quiet --upgrade pip wheel
-"$CODE/.venv/bin/pip" install --quiet --only-binary=:all: -r "$CODE/requirements.txt" \
-  || "$CODE/.venv/bin/pip" install --quiet -r "$CODE/requirements.txt"
+echo "   Python packages: about 45 packages, 250-300 MB; 5-20 minutes on a Pi (progress bars below)"
+"$CODE/.venv/bin/pip" install --progress-bar on --upgrade pip wheel
+"$CODE/.venv/bin/pip" install --progress-bar on --only-binary=:all: -r "$CODE/requirements.txt" \
+  || { echo "   ⚠ a ready-built package was missing: building from source (can take an hour)";
+       "$CODE/.venv/bin/pip" install --progress-bar on -r "$CODE/requirements.txt"; }
+echo "   ✓ Python packages installed"
 sha256sum "$CODE/requirements.txt" | cut -d' ' -f1 > "$CODE/.venv/requirements.sha256"
 
 echo "== 3. data ($DATA)"
 mkdir -p "$DATA/cache" "$DATA/outputs" "$DATA/logs" "$DATA/cartopy"
 if [[ -n "$SEED" ]]; then
-  echo "   unpacking seed pack $SEED"
-  tar -xzf "$SEED" -C "$DATA"
+  echo "   unpacking seed pack $SEED (a minute or two)"
+  tar -xzf "$SEED" -C "$DATA" && echo "   ✓ seed pack unpacked"
 else
   echo "   ⚠ no seed pack given: the first run will download the whole history from CDS (can take hours)."
 fi
