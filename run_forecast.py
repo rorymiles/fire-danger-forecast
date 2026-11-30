@@ -139,10 +139,12 @@ def produce_outputs(series, provenance, run_date: date, do_effis=True, points=No
     gsi_fc = g["GSI"].sel(date=fc_dates)
     isi_fc = isi.sel(date=fc_dates)
     dmc_fc = dc_fc = None            # DMC and DC are drawn when they exist for the forecast days (not before the first 1 March)
-    if dmc_all is not None and dc_all is not None:
-        _m, _c = dmc_all.sel(date=fc_dates), dc_all.sel(date=fc_dates)
-        if np.isfinite(_m.values).any() and np.isfinite(_c.values).any():
-            dmc_fc, dc_fc = _m, _c
+    if dmc_all is not None:
+        _m = dmc_all.sel(date=fc_dates)
+        dmc_fc = _m if np.isfinite(_m.values).any() else None
+    if dc_all is not None:
+        _c = dc_all.sel(date=fc_dates)
+        dc_fc = _c if np.isfinite(_c.values).any() else None
 
     lats, lons = ffmc.latitude.values, ffmc.longitude.values
     mask = maps.scotland_mask(lats, lons)

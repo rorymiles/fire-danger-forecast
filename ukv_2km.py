@@ -95,6 +95,11 @@ def _band_series(series, ds, rows, lats, lons, cut):
     return xr.concat([hist[W.VARS], head[W.VARS], ukv], dim="time").sortby("time"), diff
 
 
+def _has(da):
+    """True if `da` exists and holds at least one value (an index switched off, e.g. own DC, is all NaN)."""
+    return da is not None and bool(np.isfinite(np.asarray(da.values)).any())
+
+
 def _band_daily(series_short, daily_hist, ds, rows, lats, lons, cut):
     """Low-memory version of _band_series: DAILY inputs for one band.
     History days (before the issue day) come from the coarse daily inputs interpolated to 2 km; the issue day and the
@@ -219,8 +224,8 @@ def _day_sheets(stash, out, run_date, mask):
     for i, d in enumerate(dts):
         src = {}
         if ec is not None:
-            src["ECMWF IFS"] = {v: ec[v].sel(date=d) for v in ("FFMC", "ISI", "DMC", "DC", "GSI", "iGSI") if v in ec}
-        src["Met Office UKV 2 km"] = {v: da.sel(date=d) for v, da in ukv.items() if da is not None}
+            src["ECMWF IFS"] = {v: ec[v].sel(date=d) for v in ("FFMC", "ISI", "DMC", "DC", "GSI", "iGSI") if v in ec and _has(ec[v])}
+        src["Met Office UKV 2 km"] = {v: da.sel(date=d) for v, da in ukv.items() if _has(da)}
         eff = {v: ef.get(v, {}).get(d.date()) for v in ("FFMC", "ISI", "DMC", "DC")}
         eff = {v: x for v, x in eff.items() if x is not None}
         if eff:                                  # EFFIS has no GSI, so that cell is left empty
@@ -310,7 +315,7 @@ def _compute(series, run_date, out, rf, cut, daily_hist=None):
     if not np.isfinite(d) or d > C.UKV_MAX_DIFF_C:
         raise RuntimeError(f"UKV temperature differs from IFS by {d:.1f} degC - not used")
     ffmc, isi, gsi, dmc, dcode, igsi = (xr.concat(x, dim="latitude") for x in (F, I, G, M, Dc, IG))
-    have_dd = bool(np.isfinite(dmc.values).any() and np.isfinite(dcode.values).any())
+    have_dd = (bool(np.isfinite(dmc.values).any()), bool(np.isfinite(dcode.values).any()))     # (DMC, DC) present
     mask = maps.scotland_mask(lats, lons)
     grid = xr.Dataset({"FFMC": ffmc, "ISI": isi, "DMC": dmc, "DC": dcode, "GSI": gsi, "iGSI": igsi})
     grid.attrs.update(note=f"Met Office UKV 2 km ({rt:%Y-%m-%d %H}Z run), 0.02 degree grid; dates >= {run_date} are forecast",
@@ -333,7 +338,7 @@ def _load_saved(out, run_date):
         if not m or not all(v in g for v in ("FFMC", "ISI", "GSI", "DMC", "DC", "iGSI")):
             return None
         rt = pd.Timestamp(f"{m.group(1)} {m.group(2)}:00")
-        have_dd = bool(np.isfinite(g["DMC"].values).any() and np.isfinite(g["DC"].values).any())
+        have_dd = (bool(np.isfinite(g["DMC"].values).any()), bool(np.isfinite(g["DC"].values).any()))
         return rt, g["FFMC"], g["ISI"], g["GSI"], g["DMC"], g["DC"], have_dd, g["iGSI"]
     except Exception as ex:  # noqa: BLE001
         print(f"    (saved grids not usable: {str(ex)[:80]})")
@@ -371,16 +376,16 @@ def run(series, run_date, main_out, rf, reuse=False, daily_hist=None):
             stash["ec"], stash["dts"], stash["ukv"] = ec, dts, {"FFMC": f_u, "ISI": i_u, "GSI": g_u, "iGSI": ig_u, "DMC": k.get("dmc"), "DC": k.get("dc")}
             nm = {"FFMC": "FFMC (ignition potential)", "ISI": "ISI (fire spread)", "DMC": "DMC (duff moisture)",
                   "DC": "DC (drought)", "GSI": "GSI (live fuel, 28-day mean)", "iGSI": "iGSI (live fuel, daily)"}
-            lay = [("FFMC", f_u), ("ISI", i_u)] + ([("DMC", k["dmc"]), ("DC", k["dc"])] if k.get("dmc") is not None and k.get("dc") is not None else []) + [("GSI", g_u), ("iGSI", ig_u)]
+            lay = ([("FFMC", f_u), ("ISI", i_u)] + [(v, k.get(v.lower())) for v in ("DMC", "DC") if _has(k.get(v.lower()))]
+                   + [("GSI", g_u), ("iGSI", ig_u)])
             if ec is not None:
                 k["extra_layers"] = [(f"u{v}", f"UKV {v}", v, f"Met Office UKV 2 km: {nm[v]}, same Scottish class bands",
                                       {x: da.sel(date=x) for x in dts}) for v, da in lay]
                 k["primary_short"] = {v: f"ECMWF {v}" for v in ("FFMC", "ISI", "DMC", "DC", "GSI", "iGSI")}
                 a = (ec["FFMC"], ec["GSI"], ec["ISI"]) + tuple(a[3:])
                 k["igsi"] = ec.get("iGSI")
-                k["dmc"], k["dc"] = ec.get("DMC"), ec.get("DC")
-                if k["dmc"] is None or k["dc"] is None:
-                    k["dmc"] = k["dc"] = None
+                k["dmc"] = ec.get("DMC") if _has(ec.get("DMC")) else None
+                k["dc"] = ec.get("DC") if _has(ec.get("DC")) else None
             else:
                 k["primary_short"] = {v: f"UKV {v}" for v in ("FFMC", "ISI", "DMC", "DC", "GSI", "iGSI")}
                 k["igsi"] = ig_u
@@ -399,7 +404,7 @@ def run(series, run_date, main_out, rf, reuse=False, daily_hist=None):
         saved_prog, rf.PROGRESS = rf.PROGRESS, None
         try:
             rf.produce_outputs(None, prov, run_date, do_effis=False, show_days=rf.n_show(),
-                               precomputed=(ffmc, gsi, isi, dmc if have_dd else None, dcode if have_dd else None), out_dir=out,
+                               precomputed=(ffmc, gsi, isi, dmc if have_dd[0] else None, dcode if have_dd[1] else None), out_dir=out,
                                sheets=False)
             _day_sheets(stash, out, run_date, None)
         finally:

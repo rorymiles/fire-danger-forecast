@@ -270,6 +270,9 @@ def dmc_dc_series(daily: xr.Dataset, dmc_start=None, dc_start=None):
     co = {"date": daily["date"].values, "latitude": daily.latitude, "longitude": daily.longitude}
     dims = ("date", "latitude", "longitude")
     dm, dcx = xr.DataArray(out_m, dims=dims, coords=co, name="DMC"), xr.DataArray(out_c, dims=dims, coords=co, name="DC")
+    if not getattr(C, "OWN_DC", True):
+        dcx[:] = np.nan
+        dcx.attrs["note"] = "own DC switched off (config.OWN_DC = False)"
     if late:
         dm.attrs["started_late"] = dcx.attrs["started_late"] = "series began after 1 March: start-up values used on its first day"
     return dm, dcx

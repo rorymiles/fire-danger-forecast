@@ -49,6 +49,8 @@ def history_days(d):
     (the DMC and DC are started on 1 March)."""
     from datetime import date as _date
     dd = _date(d.year, d.month, d.day)
+    if not OWN_DC:                      # without our own DC only ~60 days are needed (FFMC, ISI, GSI, DMC spin-up)
+        return HISTORY_DAYS
     return max(HISTORY_DAYS, (dd - _date(dd.year, 3, 1)).days + 2)
 
 
@@ -133,6 +135,10 @@ VPD_CLIM_FILE = CACHE_DIR / f"vpd_percentiles_{GRID_RES:.2f}deg.nc"
 # ---------------------------------------------------------------------------
 # FFMC
 # ---------------------------------------------------------------------------
+# OWN_DC = False: do not calculate our own Drought Code. DC is the only index that needs the history back to 1 March;
+# without it the history is HISTORY_DAYS (60) long, several times less memory and time. DMC is then started from
+# DMC_START at the beginning of the 60 days (it settles within a few weeks). EFFIS's DC is still shown.
+OWN_DC = True
 DMC_START = 6.0                   # standard spring start-up values, applied on 1 March each year
 DC_START = 15.0
 DMC_DC_DAYLENGTH_ADJUST = True    # scale the (46 degN) day-length factors to each cell's latitude; False = published factors
@@ -253,6 +259,7 @@ REPORT_MAX_MB = 15           # never attach more than this in total
 if PROFILE == "pi":
     UKV_WORKERS = 1               # one band at a time: memory is the limit on a Pi
     UKV_BANDS = 64                # small bands (about a quarter of the memory of 16)
+    OWN_DC = False                # Pi: no own DC, so 60 days of history instead of back to 1 March (EFFIS DC still shown)
     UKV_RAW_KEEP_HOURS = 48       # raw Met Office files: about 0.2 GB a day, so do not keep them for ever
     RETENTION_AUTO = True         # apply the retention policy after every run
     RETENTION.update({
