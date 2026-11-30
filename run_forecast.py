@@ -60,7 +60,7 @@ def _step(w):
 
 def compute(series: xr.Dataset):
     if getattr(C, "LOW_MEMORY", False):
-        return compute_daily(indices.daily_inputs_chunked(series))
+        return compute_daily(indices.daily_inputs_chunked(series, verbose=series.sizes.get("latitude", 0) > 50))
     return compute_daily(indices.daily_inputs(series))
 
 
@@ -485,11 +485,19 @@ def main(argv=None):
                 produce_outputs(series, provenance, run_date, do_effis=False, out_dir=root, grids_only=True, grids_path=ecp)
             print("\n" + "=" * 64 + "\nForecast from Met Office UKV at native 2 km (with ECMWF and EFFIS on the page)\n" + "=" * 64)
             import ukv_2km
-            ok2 = ukv_2km.run(series, run_date, root, sys.modules[__name__], reuse=reuse) is not None
+            daily_hist = None
+            if getattr(C, "LOW_MEMORY", False) and not reuse:
+                # drop the full hourly history before the 2 km step: keep only its daily values and the last 2 days
+                series, daily_hist = ukv_2km.prepare_low_memory(series, run_date)
+                import gc
+                gc.collect()
+            ok2 = ukv_2km.run(series, run_date, root, sys.modules[__name__], reuse=reuse, daily_hist=daily_hist) is not None
         except Exception as ex:  # noqa: BLE001
             print(f"  ⚠ UKV 2 km failed ({type(ex).__name__}: {str(ex)[:200]})")
         if not ok2:
             print("  ⚠ Falling back to the ECMWF-only outputs")
+            if getattr(C, "LOW_MEMORY", False):              # the full history was dropped: load it again
+                series, provenance = W.build_series(run_date, fc)
             produce_outputs(series, provenance, run_date, do_effis=not a.no_effis, out_dir=root)
         LAST_RUN.update(date=run_date, out=root, ukv=ok2)
         PROGRESS.show("finished")

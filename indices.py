@@ -64,7 +64,7 @@ def daily_inputs(series: xr.Dataset) -> xr.Dataset:
     return ds.sel(date=slice(first_full, None))
 
 
-def daily_inputs_chunked(series: xr.Dataset, days: int = 31) -> xr.Dataset:
+def daily_inputs_chunked(series: xr.Dataset, days: int = 31, verbose: bool = False) -> xr.Dataset:
     """Same result as daily_inputs(series), worked out a month at a time so the temporary copies stay small
     (the low-memory mode for small machines such as a 2 GB Raspberry Pi). Each window reads 2 days before and 1 day
     after its own dates, so the noon-to-noon and day-ending sums are complete."""
@@ -81,6 +81,8 @@ def daily_inputs_chunked(series: xr.Dataset, days: int = 31) -> xr.Dataset:
         d = d.sel(date=(d.date >= start) & (d.date < end))
         if d.sizes.get("date", 0):
             parts.append(d.load())
+            if verbose:
+                print(f"      daily values {start:%d %b} to {min(end, last_day + pd.Timedelta(days=1)) - pd.Timedelta(days=1):%d %b}", flush=True)
         start = end
     return xr.concat(parts, dim="date")
 

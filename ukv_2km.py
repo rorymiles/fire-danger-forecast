@@ -278,22 +278,30 @@ def can_reuse(out, run_date):
         return False
 
 
-def _compute(series, run_date, out, rf, cut):
+def prepare_low_memory(series, run_date):
+    """Low-memory mode, called BEFORE the 2 km step so the caller can drop the full hourly history:
+    returns (the last 2 days hourly, the history as daily values on the 0.1 degree grid)."""
+    cut = pd.Timestamp(run_date)
+    print("    low-memory mode: history as daily values, a month at a time")
+    hist = series.sel(time=series.time <= cut + pd.Timedelta(hours=12))
+    daily_hist = indices.daily_inputs_chunked(hist, verbose=True)
+    daily_hist = daily_hist.sel(date=daily_hist.date < cut)
+    short = series.sel(time=series.time > cut - pd.Timedelta(days=2)).load().copy(deep=True)
+    return short, daily_hist
+
+
+def _compute(series, run_date, out, rf, cut, daily_hist=None):
     """Fetch UKV, run all bands, save fire_danger_grids_<date>.nc. Returns (rt, ffmc, isi, gsi, dmc, dcode, have_dd) or None."""
     rt, ds = U.fetch_ukv(run_date)
     if rt is None:
         print(f"  ⚠ UKV 2 km not available: {ds}")
         return None
     lats, lons = W.target_grid()
-    bands = np.array_split(np.arange(len(lats)), min(int(getattr(C, "UKV_BANDS", NBANDS)), max(1, len(lats) // 20)))
+    rows_min = 4 if getattr(C, "LOW_MEMORY", False) else 20        # low-memory: allow small bands (at least 4 rows)
+    bands = np.array_split(np.arange(len(lats)), min(int(getattr(C, "UKV_BANDS", NBANDS)), max(1, len(lats) // rows_min)))
     keep = slice(cut - pd.Timedelta(days=HIST_KEEP), None)
-    daily_hist = None
-    if getattr(C, "LOW_MEMORY", False):
-        print("    low-memory mode: history as daily values, a month at a time")
-        hist_series = series.sel(time=series.time <= cut + pd.Timedelta(hours=12))
-        daily_hist = indices.daily_inputs_chunked(hist_series)
-        daily_hist = daily_hist.sel(date=daily_hist.date < cut)
-        series = series.sel(time=series.time > cut - pd.Timedelta(days=2))     # only the last 2 days stay hourly
+    if getattr(C, "LOW_MEMORY", False) and daily_hist is None:
+        series, daily_hist = prepare_low_memory(series, cut.date())
     _CTX.update(series=series, ds=ds, lats=lats, lons=lons, cut=cut, rf=rf, keep=keep, bands=bands, daily_hist=daily_hist)
     res = _run_bands(len(bands), _n_workers(len(bands)))
     F, I, G, M, Dc, IG, diffs = ([r[i] for r in res] for i in range(7))
@@ -332,7 +340,7 @@ def _load_saved(out, run_date):
         return None
 
 
-def run(series, run_date, main_out, rf, reuse=False):
+def run(series, run_date, main_out, rf, reuse=False, daily_hist=None):
     """rf = the run_forecast module (compute, produce_outputs, n_show). Returns the output folder or None."""
     import interactive
     out = Path(main_out)          # one set of outputs: everything goes in the run folder itself
@@ -344,7 +352,7 @@ def run(series, run_date, main_out, rf, reuse=False):
         if res is not None:
             print("  Using the saved UKV 2 km grids from the earlier run of this date (no download, no recalculation)")
         else:
-            res = _compute(series, run_date, out, rf, cut)
+            res = _compute(series, run_date, out, rf, cut, daily_hist)
         if res is None:
             return None
         rt, ffmc, isi, gsi, dmc, dcode, have_dd, igsi = res
