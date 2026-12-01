@@ -153,6 +153,10 @@ def write_interactive(ffmc, gsi, isi, run_date, out_path, points=None, title="Sc
                   "iGSI": {"f1": _below(C.IGSI_CLASSES, C.IGSI_FLAGS[0]), "f2": _below(C.IGSI_CLASSES, C.IGSI_FLAGS[1]),
                            "n1": f"iGSI ≤ {C.IGSI_FLAGS[0]:g}", "n2": "iGSI = 0"}},
         "version": C.VERSION,
+        # indices switched off on this machine: their ECMWF/UKV buttons are shown greyed out, with the reason as a tooltip
+        "off": ({} if getattr(C, "OWN_DC", True) else
+                {"DC": "Not calculated on this machine: our own Drought Code is switched off to save memory "
+                       "(config OWN_DC = False). EFFIS's DC is shown instead."}),
         "names": {"FFMC": "Fine Fuel Moisture Code (ignition potential)",
                   "ISI": "Initial Spread Index (fire spread)",
                   "DMC": "Duff Moisture Code (moisture of loosely compacted organic layers; slow to change)",
@@ -228,7 +232,7 @@ _TEMPLATE = r'''<!DOCTYPE html>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='6'%20fill='%234a4f55'/%3E%3Cpath%20d='M16%203C17%209%2024%2012%2024%2019C24%2024.5%2020.5%2028%2016%2028C11.5%2028%208%2024.5%208%2019C8%2015.5%2010%2013.5%2011.5%2011.5C12%2014%2013.5%2015%2014.5%2015C14%2011%2014.5%207%2016%203Z'%20fill='%23fd8d3c'/%3E%3Cpath%20d='M16%2017C17%2019.5%2019.5%2020.5%2019.5%2023.5C19.5%2025.8%2018%2027%2016%2027C14%2027%2012.5%2025.8%2012.5%2023.5C12.5%2020.5%2015%2019.5%2016%2017Z'%20fill='%23ffffb2'/%3E%3C/svg%3E">
 <style>
 *{box-sizing:border-box}
-body{margin:0;font-family:"Liberation Sans","DejaVu Sans",sans-serif;color:#222;background:#fff;font-size:13px}
+body{margin:0;font-family:"Liberation Sans",Arial,"DejaVu Sans",sans-serif;color:#222;background:#fff;font-size:13px}
 header{background:#4a4f55;color:#fff;padding:12px 18px;display:flex;justify-content:space-between;align-items:baseline}
 header h1{margin:0;font-size:19px}header span{font-size:13px}
 #app{display:flex;height:calc(100vh - 46px);min-height:560px}
@@ -242,6 +246,7 @@ button,select,input[type=search]{font:inherit}
 #layers{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
 #layers button{min-width:0;font-size:11px;padding:7px 1px}
 #layers .gap{visibility:hidden}
+#layers button.off{opacity:.45;cursor:not-allowed;border-style:dashed;background:#f1f1f1;color:#555}
 .seg button{flex:1;padding:7px 4px;border:1px solid #9aa5ad;background:#fff;cursor:pointer}
 .seg button.on{background:#4a4f55;color:#fff;border-color:#4a4f55}
 .days{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:3px}
@@ -406,9 +411,9 @@ function draw(){
  // coast outline
  if(D.outline.length){ctx.beginPath();D.outline.forEach(ring=>{ring.forEach((p,i)=>{const x=toX(p[0]),y=toY(p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath()});ctx.strokeStyle="#4a4a4a";ctx.lineWidth=.8;ctx.stroke()}
  // places
- if($("places").checked){ctx.font="11px 'Liberation Sans','DejaVu Sans',sans-serif";ctx.textBaseline="middle";
+ if($("places").checked){ctx.font="11px 'Liberation Sans',Arial,'DejaVu Sans',sans-serif";ctx.textBaseline="middle";
   D.places.forEach(p=>{const x=toX(p[2]),y=toY(p[1]);if(x<0||y<0||x>W||y>H)return;
-   if(p[3]){ctx.font="bold 13px 'Liberation Sans','DejaVu Sans',sans-serif";ctx.fillStyle="#111";ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.strokeText("★",x-6,y);ctx.fillText("★",x-6,y);ctx.font="11px 'Liberation Sans','DejaVu Sans',sans-serif";ctx.lineWidth=3;ctx.strokeText(p[0],x+9,y);ctx.fillText(p[0],x+9,y)}
+   if(p[3]){ctx.font="bold 13px 'Liberation Sans',Arial,'DejaVu Sans',sans-serif";ctx.fillStyle="#111";ctx.strokeStyle="#fff";ctx.lineWidth=3;ctx.strokeText("★",x-6,y);ctx.fillText("★",x-6,y);ctx.font="11px 'Liberation Sans',Arial,'DejaVu Sans',sans-serif";ctx.lineWidth=3;ctx.strokeText(p[0],x+9,y);ctx.fillText(p[0],x+9,y)}
    else{ctx.beginPath();ctx.arc(x,y,2.5,0,6.3);ctx.fillStyle="#111";ctx.fill();ctx.lineWidth=3;ctx.strokeStyle="#fff";ctx.strokeText(p[0],x+6,y);ctx.fillStyle="#111";ctx.fillText(p[0],x+6,y)}})}
  // selection
  if(sel>=0){const la=D.cells[sel][0],lo=D.cells[sel][1];ctx.strokeStyle="#000";ctx.lineWidth=2.5;ctx.strokeRect(toX(lo-half),toY(la+half),toX(lo+half)-toX(lo-half),toY(la-half)-toY(la+half));
@@ -420,11 +425,17 @@ function build(){
  // layers are laid out as a grid: one row per source (ECMWF / UKV / EFFIS), one column per index (FFMC / ISI / GSI)
  $("layers").innerHTML="";
  const rows=[LAYERS.slice(),EXTRA.filter(L=>L[0]==="u"),EXTRA.filter(L=>L[0]!=="u")].filter(r=>r.length);
- const BASES=["FFMC","ISI","DMC","DC","GSI","iGSI"].filter(b=>ALL.some(x=>baseOf(x)===b));
+ const OFF=D.off||{};
+ const BASES=["FFMC","ISI","DMC","DC","GSI","iGSI"].filter(b=>ALL.some(x=>baseOf(x)===b)||OFF[b]);
  $("layers").style.gridTemplateColumns="repeat("+BASES.length+",1fr)";
  rows.forEach(r=>BASES.forEach(base=>{const L=r.find(x=>baseOf(x)===base);
   const b=document.createElement("button");
-  if(!L){b.className="gap";b.disabled=true;$("layers").appendChild(b);return}
+  if(!L){b.disabled=true;
+   const ri=rows.indexOf(r);
+   if(OFF[base]&&ri<2){const pre=LB(r[0]).replace(baseOf(r[0]),"").trim();
+    b.textContent=(pre?pre+" ":"")+base;b.className="off";b.title=OFF[base];b.setAttribute("aria-label",b.textContent+": "+OFF[base])}
+   else b.className="gap";
+   $("layers").appendChild(b);return}
   b.textContent=LB(L);b.className=L===layer?"on":"";b.onclick=()=>{layer=L;build();draw();strip()};$("layers").appendChild(b)}));
  $("lname").textContent=D.names[layer];
  $("days").innerHTML="";D.dlabels.forEach((s,i)=>{const b=document.createElement("button");b.innerHTML=s.replace(" ","<br>");b.className=i===day?"on":"";b.onclick=()=>{day=i;build();draw();strip()};$("days").appendChild(b)});
@@ -577,7 +588,7 @@ D.places.forEach(p=>$("plist").insertAdjacentHTML("beforeend",`<option value="${
 $("search").onchange=e=>{const p=D.places.find(q=>q[0].toLowerCase()===e.target.value.toLowerCase())||D.places.find(q=>q[0].toLowerCase().startsWith(e.target.value.toLowerCase()));
  if(!p)return;view.cx=p[2];view.cy=p[1];view.ppd=Math.max(view.ppd,900);const i=cellIndex.get(key(p[1],p[2]));if(i!==undefined){sel=i;strip()}draw()};
 $("save").onclick=()=>{const c=document.createElement("canvas");c.width=cv.width;c.height=cv.height+Math.round(46*dpr);const x=c.getContext("2d");
- x.fillStyle="#4a4f55";x.fillRect(0,0,c.width,Math.round(46*dpr));x.fillStyle="#fff";x.font=`bold ${16*dpr}px 'Liberation Sans','DejaVu Sans',sans-serif`;x.textBaseline="middle";
+ x.fillStyle="#4a4f55";x.fillRect(0,0,c.width,Math.round(46*dpr));x.fillStyle="#fff";x.font=`bold ${16*dpr}px 'Liberation Sans',Arial,'DejaVu Sans',sans-serif`;x.textBaseline="middle";
  x.fillText(D.title+" – "+layer+" – "+D.dlabels[day]+"   ("+D.subtitle+")",12*dpr,23*dpr);x.drawImage(cv,0,Math.round(46*dpr));
  c.toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`fire_danger_${layer}_${D.dates[day]}.png`;a.click()})};
 build();setTimeout(()=>{draw();fit(FULL);strip()},0);
