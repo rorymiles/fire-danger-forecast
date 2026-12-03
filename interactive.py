@@ -47,6 +47,58 @@ REGIONS = {  # name: (lon_min, lon_max, lat_min, lat_max)
 }
 
 
+# Optional overlay lines for the page's two toggles. Put GeoJSON files (longitude / latitude, WGS84) in boundaries/ beside this
+# file; a missing file just greys its toggle out. Area names come from the first property found in the tuple.
+BOUNDARY_FILES = {
+    "admin": ("boundaries/scotland_council_areas.geojson", ("name", "NAME", "Name", "LAD23NM", "local_authority")),
+    "catch": ("boundaries/scotland_catchments.geojson", ("name", "NAME", "Name", "CATCH_NAME", "catchment")),
+}
+# PARKED (3 Dec 2026): catchments are off. With False the page has no Catchment checkbox and none of the catchment shapes are
+# embedded (the old file had 2,000 shapes: too many, and truncated). To bring them back, make the file small (a few hundred
+# shapes, see hindcast/get_sepa_catchments.py) and set this to True.
+SHOW_CATCHMENTS = False
+if not SHOW_CATCHMENTS:
+    BOUNDARY_FILES.pop("catch")
+_CATCH_LABEL = '<label class="chk"><input type="checkbox" id="bcatch"> Catchment boundaries</label>'
+
+
+def _boundaries():
+    """{key: {"features": [{"n": name, "r": [ring, ...]}]}} or {key: {"missing": file}} for the page's boundary toggles."""
+    out = {}
+    base = Path(__file__).resolve().parent
+    for key, (rel, name_keys) in BOUNDARY_FILES.items():
+        p = base / rel
+        if not p.exists():
+            out[key] = {"missing": rel}
+            continue
+        try:
+            from shapely.geometry import shape
+            gj = json.loads(p.read_text(encoding="utf-8"))
+            feats = []
+            for f in gj.get("features", []):
+                if not f.get("geometry"):
+                    continue
+                g = shape(f["geometry"])
+                x0, y0, x1, y1 = g.bounds
+                if max(abs(x0), abs(x1)) > 180 or max(abs(y0), abs(y1)) > 90:
+                    raise ValueError("coordinates are not longitude / latitude (WGS84, EPSG:4326)")
+                g = g.simplify(0.003, preserve_topology=True)
+                props = f.get("properties") or {}
+                name = next((str(props[k]) for k in name_keys if props.get(k)), "")
+                rings = []
+                for poly in getattr(g, "geoms", [g]):
+                    if poly.geom_type != "Polygon":
+                        continue
+                    for ring in [poly.exterior, *poly.interiors]:
+                        rings.append([[round(x, 3), round(y, 3)] for x, y in np.asarray(ring.coords)[:, :2]])
+                feats.append({"n": name, "r": rings})
+            out[key] = {"features": feats}
+        except Exception as e:  # noqa: BLE001
+            print(f"  ⚠ Boundary file {rel} not used ({e})")
+            out[key] = {"missing": rel}
+    return out
+
+
 def _outline():
     geo = maps.geography()
     if not geo:
@@ -166,6 +218,7 @@ def write_interactive(ffmc, gsi, isi, run_date, out_path, points=None, title="Sc
         "palettes": PALETTES,
         "regions": {k: list(v) for k, v in REGIONS.items()},
         "outline": _outline(),
+        "bounds": _boundaries(),
         "places": [[n, la, lo, 0] for n, la, lo in maps.TOWNS] + [[n, la, lo, 1] for n, la, lo in (points or [])],
     }
     if dmc is not None:
@@ -219,6 +272,8 @@ def write_interactive(ffmc, gsi, isi, run_date, out_path, points=None, title="Sc
         data["palettes"] = pal
     _pack(data)
     html = _TEMPLATE.replace("__DATA__", json.dumps(data, separators=(",", ":"))).replace("__VERSION__", C.VERSION)
+    if not SHOW_CATCHMENTS:      # keep the (unused, hidden) checkbox so the page's script still finds it; nothing is shown or embedded
+        html = html.replace(_CATCH_LABEL, _CATCH_LABEL.replace('<label class="chk">', '<label class="chk" style="display:none">'))
     out_path = Path(out_path)
     out_path.write_text(html, encoding="utf-8")
     return out_path
@@ -319,6 +374,8 @@ canvas{touch-action:none}
 <label class="chk"><input type="checkbox" id="bound" checked> Class boundary lines</label>
 <label class="chk"><input type="checkbox" id="hatch"> Hatching on Very High / Extreme</label>
 <label class="chk"><input type="checkbox" id="places" checked> Place labels</label>
+<label class="chk"><input type="checkbox" id="badmin"> Council area boundaries</label>
+<label class="chk"><input type="checkbox" id="bcatch"> Catchment boundaries</label>
 <div class="small" style="margin-top:6px">Fill opacity</div><input type="range" id="op" min="30" max="100" value="90">
 <h2>Go to</h2>
 <select id="region"></select>
@@ -355,6 +412,11 @@ const cls=(L,v)=>{if(v==null)return -1;const e=D.classes[L].edges;let k=0;for(le
 const col=(L,k)=>D.palettes[pal][L][k];
 function textOn(hex){const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16);return (0.299*r+0.587*g+0.114*b)>150?"#222":"#fff"}
 const fmt=(L,v)=>v==null?"–":(/(FFMC|DMC|DC)$/.test(L)?v.toFixed(1):v.toFixed(2));
+// boundary overlays (council areas, catchments): clip to land, find the area under a point
+function clipLand(){if(!D.outline.length)return;ctx.beginPath();D.outline.forEach(ring=>{ring.forEach((p,i)=>{const x=toX(p[0]),y=toY(p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath()});ctx.clip("evenodd")}
+function inRing(ring,lo,la){let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>la)!==(b[1]>la)&&lo<(b[0]-a[0])*(la-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
+function areaAt(k,la,lo){const b=(D.bounds||{})[k];if(!b||!b.features)return null;
+ for(const f of b.features){let c=false;for(const r of f.r)if(inRing(r,lo,la))c=!c;if(c)return f.n}return null}
 // projection
 const toX=lon=>(lon-view.cx)*COS*view.ppd+W/2, toY=lat=>(view.cy-lat)*view.ppd+H/2;
 const toLon=x=>(x-W/2)/(COS*view.ppd)+view.cx, toLat=y=>view.cy-(y-H/2)/view.ppd;
@@ -410,6 +472,12 @@ function draw(){
  ctx.restore();
  // coast outline
  if(D.outline.length){ctx.beginPath();D.outline.forEach(ring=>{ring.forEach((p,i)=>{const x=toX(p[0]),y=toY(p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath()});ctx.strokeStyle="#4a4a4a";ctx.lineWidth=.8;ctx.stroke()}
+ // boundary overlays
+ [["badmin","admin","#2b2b2b",[],1.3],["bcatch","catch","#1f5fa8",[6,3],1.4]].forEach(([id,k,colr,dash,lw])=>{
+  const b=(D.bounds||{})[k];if(!b||!b.features||!$(id).checked)return;
+  ctx.save();clipLand();ctx.strokeStyle=colr;ctx.lineWidth=lw;ctx.setLineDash(dash);ctx.lineJoin="round";ctx.beginPath();
+  b.features.forEach(f=>f.r.forEach(ring=>{ring.forEach((p,i)=>{const x=toX(p[0]),y=toY(p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y)})}));
+  ctx.stroke();ctx.restore()});
  // places
  if($("places").checked){ctx.font="11px 'Liberation Sans',Arial,'DejaVu Sans',sans-serif";ctx.textBaseline="middle";
   D.places.forEach(p=>{const x=toX(p[2]),y=toY(p[1]);if(x<0||y<0||x>W||y>H)return;
@@ -520,7 +588,7 @@ function strip(){
  glance();summary();
  const w=$("stripwrap");if(sel<0){w.innerHTML="";return}
  const la=D.cells[sel][0],lo=D.cells[sel][1],nm=nearName(la,lo);
- $("info").innerHTML=`<b>${la.toFixed(2)}°N, ${Math.abs(lo).toFixed(2)}°${lo<0?"W":"E"}</b>`+(nm?` · near ${nm}`:"")+`<br>${D.dlabels.length}-day trend at this cell (ringed dot = ${D.dlabels[day]})`;
+ $("info").innerHTML=`<b>${la.toFixed(2)}°N, ${Math.abs(lo).toFixed(2)}°${lo<0?"W":"E"}</b>`+(nm?` · near ${nm}`:"")+[["badmin","admin","Council area"],["bcatch","catch","Catchment"]].map(([id,k,lab])=>{const n=$(id).checked?areaAt(k,la,lo):null;return n?`<br>${lab}: ${n}`:""}).join("")+`<br>${D.dlabels.length}-day trend at this cell (ringed dot = ${D.dlabels[day]})`;
  let h="";
  ALL.forEach(L=>{const a=D[L].map(x=>x[sel]),v=a[day],k=cls(L,v),ne=D.classes[L].edges.length;
   const ok=a.filter(x=>x!=null);if(!ok.length&&EXTRA.includes(L))return;let pk=-1;a.forEach((x,i)=>{if(x!=null&&(pk<0||x>a[pk]))pk=i});
@@ -533,7 +601,9 @@ function strip(){
 // ---- events
 let drag=null;
 function showTip(i,x,y){const r=cv.getBoundingClientRect(),tip=$("tip");
- let t=`<b>${D.cells[i][0].toFixed(2)}°N, ${Math.abs(D.cells[i][1]).toFixed(2)}°${D.cells[i][1]<0?"W":"E"}</b><br>`;
+ const mla=toLat(y),mlo=toLon(x),mnm=nearName(mla,mlo);
+ const areas=[["admin","Local authority"],["catch","Catchment"]].map(([k,l])=>{const n=areaAt(k,mla,mlo);return n?`<br>${l}: ${n}`:""}).join("");
+ let t=`<b>${D.cells[i][0].toFixed(2)}°N, ${Math.abs(D.cells[i][1]).toFixed(2)}°${D.cells[i][1]<0?"W":"E"}</b>`+(mnm?` · near ${mnm}`:"")+areas+`<br>`;
  LAYERS.forEach(L=>{const v=D[L][day][i],k=cls(L,v);t+=`<div style="display:flex;align-items:center;gap:6px;margin-top:3px"><span style="width:135px">${L}: ${fmt(L,v)}${k>=0?" – "+D.classes[L].labels[k]:""}</span>${spark(L,i,72,20)}</div>`});
  EXTRA.forEach(L=>{const v=D[L][day][i];if(v==null)return;const k=cls(L,v);t+=`<div style="margin-top:3px;padding-top:2px;border-top:1px dotted #bbb;color:#444">${LB(L)}: ${fmt(L,v)}${k>=0?" – "+D.classes[L].labels[k]:""}</div>`});
  t+=`<div style="font-size:10px;color:#666;margin-top:3px">${D.dlabels.length}-day trend ${D.dlabels[0]} → ${D.dlabels[D.dlabels.length-1]}; ringed dot = ${D.dlabels[day]}</div>`;
@@ -576,6 +646,10 @@ cv.addEventListener("wheel",e=>{e.preventDefault();const r=cv.getBoundingClientR
 function zoomBy(f){view.ppd=Math.max(20,Math.min(8000,view.ppd*f));draw()}
 $("zi").onclick=()=>zoomBy(1.5);$("zo").onclick=()=>zoomBy(1/1.5);$("zr").onclick=()=>fit(FULL);
 ["bound","hatch","places","op"].forEach(id=>$(id).oninput=draw);
+[["badmin","admin"],["bcatch","catch"]].forEach(([id,k])=>{const b=(D.bounds||{})[k],el=$(id);
+ if(!b||!b.features){el.disabled=true;el.parentElement.style.opacity=".5";el.parentElement.style.cursor="not-allowed";
+  el.parentElement.title="Not available: "+(b&&b.missing?"add "+b.missing+" (see README)":"no boundary file")}
+ el.oninput=()=>{draw();strip()}});
 window.addEventListener("resize",()=>{draw()});
 window.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT"||e.target.tagName==="SELECT")return;
  if(e.key==="ArrowRight"){day=Math.min(D.dates.length-1,day+1)}else if(e.key==="ArrowLeft"){day=Math.max(0,day-1)}else return;build();draw();strip()});

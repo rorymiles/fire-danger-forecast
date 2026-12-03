@@ -94,6 +94,23 @@ there is always a result. A UKV problem never stops the ECMWF calculation.
 and fill it in (otherwise `hindcast/notify_config.json` is used if present). For cron, use the full path to your conda python, and
 `~/.cdsapirc`/`cds_key.txt` must be readable.
 
+## Boundary overlays (interactive page)
+
+The "Display" panel has two toggles, both off by default: **Council area boundaries** (solid dark line) and **Catchment boundaries**
+(dashed blue line). With one on, clicking a cell also names the council area or catchment under it. The lines are embedded in the page,
+so it still works offline and "Save view as PNG" includes them.
+
+The lines come from GeoJSON files in `boundaries/` (longitude / latitude, WGS84, polygons; the area name is read from the `name` property):
+
+| Toggle | File | Status |
+| --- | --- | --- |
+| Council area boundaries | `boundaries/scotland_council_areas.geojson` | 32 Scottish council areas, copied from `climate/data/`. Record its source and licence here. |
+| Catchment boundaries | `boundaries/scotland_catchments.geojson` | Not supplied yet. The toggle is greyed out until the file exists. |
+
+To add the catchments, save the file under that name and re-run (`python run_forecast.py --replot` redraws the page from saved grids).
+If the source is in British National Grid, convert it first, for example `ogr2ogr -t_srs EPSG:4326 out.geojson in.shp -f GeoJSON`.
+A file in the wrong projection is skipped with a warning. Other file names or name properties: edit `BOUNDARY_FILES` in `interactive.py`.
+
 ## Files
 `run_forecast.py` (entry point) · `config.py` · `weather_sources.py` (IFS, ERA5, history) · `ukv_source.py` (Met Office UKV download and
 reading) · `ukv_2km.py` (the 2 km calculation and day sheets) · `indices.py` (FFMC, ISI, DMC, DC, GSI) · `maps.py` · `interactive.py` ·
